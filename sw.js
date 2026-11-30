@@ -2,7 +2,7 @@
    Keeps a copy of the app's own files on the phone so it opens even without signal.
    Money data is NOT stored here — it always comes live from Google.
    When you change index.html, bump the version below so phones pick up the update. */
-const CACHE = 'mywallet-v1';
+const CACHE = 'mywallet-v2';
 const SHELL = [
   './',
   'index.html',
