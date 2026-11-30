@@ -22,7 +22,5 @@ An installable phone app (PWA) for Jade Valerie's daily allowance and expenses.
 Change `mywallet-v1` in `sw.js` to `mywallet-v2` (and so on) so installed phones pick up the update.
 
 ## Monthly billing (BILLING button)
-1. In the Apps Script project, add a file **Billing.gs** and paste this repo's `Billing.gs` into it.
-2. In `doPost`, allow the action `sendMonthlyBilling` (add it next to `setAutoEmailEnabled`).
-3. Run `testBilling` once from the editor to approve email permission.
-4. **Deploy → Manage deployments → Edit → New version → Deploy** (keeps the same link).
+1. In the Apps Script project, add a file **Billing.gs** with this repo's `Billing.gs` (Code.gs needs no change).
+2. **Deploy → Manage deployments → Edit → New version → Deploy** (keeps the same link).

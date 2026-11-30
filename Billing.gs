@@ -1,10 +1,12 @@
 /* ============================================================
    MONTHLY BILLING  (Billing.gs)
-   Add this as a NEW file in the "Jade Automation" Apps Script project.
+   One extra file in the "Jade Automation" Apps Script project.
+   Code.gs does NOT need any change: this file teaches the existing
+   doPost the new "sendMonthlyBilling" action by itself (see the
+   bottom of this file), and still uses Code.gs's own PIN check.
 
-   The app's BILLING button calls sendMonthlyBilling({year, month})
-   (month is 0 = January … 11 = December). It builds a PDF of that
-   month and emails it:
+   The app's BILLING button sends {year, month} (month is 0 = January
+   … 11 = December). This builds a PDF of that month and emails it:
      • Summary: opening balance, total inflow, total outflow, closing balance
      • Outflow breakdown by purpose, inflow breakdown by source
      • Every transaction, oldest first, with the running balance
@@ -21,8 +23,9 @@ var BILLING_TO = '';
 var BILLING_MONTHS_ = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
   'August', 'September', 'October', 'November', 'December'];
 
-/* Called by the app. */
-function sendMonthlyBilling(req) {
+/* Called by the app (through doPost) or from the editor.
+   state = the app's data, if already loaded; otherwise getState() is used. */
+function sendMonthlyBilling(req, state) {
   req = req || {};
   var y = parseInt(req.year, 10), m = parseInt(req.month, 10);
   if (isNaN(y) || isNaN(m) || m < 0 || m > 11 || y < 2000 || y > 2100) {
@@ -33,7 +36,7 @@ function sendMonthlyBilling(req) {
     throw new Error('That month has not started yet');
   }
 
-  var report = buildBillingReport_(billingRows_(), y, m, now);
+  var report = buildBillingReport_(billingRows_(state), y, m, now);
   if (!report.count) throw new Error('No transactions in ' + report.label);
 
   var pdf = Utilities.newBlob(billingPdfHtml_(report), 'text/html', 'billing.html')
@@ -68,9 +71,12 @@ function testBilling() {
 
 /* ---------- data ---------- */
 
-function billingRows_() {
-  if (typeof getState !== 'function') throw new Error('getState() is missing from this project');
-  var list = (getState() || {}).txns || [];
+function billingRows_(state) {
+  if (!state) {
+    if (typeof getState !== 'function') throw new Error('getState() is missing from this project');
+    state = getState();
+  }
+  var list = (state || {}).txns || [];
   var rows = [];
   for (var i = 0; i < list.length; i++) {
     var t = list[i];
@@ -338,4 +344,38 @@ function billingStamp_(d) {
 function billingEsc_(v) {
   return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/* ---------- connects the app's BILLING button (no change to Code.gs needed) ----------
+   Wraps the doPost in Code.gs: a "sendMonthlyBilling" request is handled here,
+   every other request goes to the original doPost exactly as before.
+   The PIN is checked by the original doPost (by asking it for getState with the
+   same PIN), and the data it returns is what goes into the PDF. */
+(function installBillingRoute_() {
+  if (typeof doPost !== 'function' || doPost.billingRoute_) return;
+  var original = doPost;
+  var routed = function (e) {
+    var body = null;
+    try { body = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (err) { body = null; }
+    if (!body || body.action !== 'sendMonthlyBilling') return original.apply(this, arguments);
+    try {
+      var probeText = JSON.stringify({ action: 'getState', args: [], pin: body.pin });
+      var probe = original({
+        postData: { contents: probeText, type: 'text/plain', length: probeText.length, name: 'postData' },
+        parameter: {}, parameters: {}, queryString: '', contentLength: probeText.length, contextPath: ''
+      });
+      var reply = JSON.parse(probe && typeof probe.getContent === 'function' ? probe.getContent() : String(probe));
+      if (!reply || !reply.ok) return billingJson_(reply || { ok: false, error: 'Could not check the PIN' });
+      var args = body.args || [];
+      return billingJson_({ ok: true, data: sendMonthlyBilling(args[0] || {}, reply.data) });
+    } catch (err) {
+      return billingJson_({ ok: false, error: (err && err.message) || String(err) });
+    }
+  };
+  routed.billingRoute_ = true;
+  doPost = routed;
+})();
+
+function billingJson_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
