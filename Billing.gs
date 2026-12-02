@@ -1,9 +1,8 @@
 /* ============================================================
    MONTHLY BILLING  (Billing.gs)
    One extra file in the "Jade Automation" Apps Script project.
-   Code.gs does NOT need any change: this file teaches the existing
-   doPost the new "sendMonthlyBilling" action by itself (see the
-   bottom of this file), and still uses Code.gs's own PIN check.
+   The app reaches it through this line in Code.gs (inside API_):
+     sendMonthlyBilling:  function (a)    { return sendMonthlyBilling(a[0]); },
 
    The app's BILLING button sends {year, month} (month is 0 = January
    … 11 = December). This builds a PDF of that month and emails it:
@@ -344,38 +343,4 @@ function billingStamp_(d) {
 function billingEsc_(v) {
   return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-/* ---------- connects the app's BILLING button (no change to Code.gs needed) ----------
-   Wraps the doPost in Code.gs: a "sendMonthlyBilling" request is handled here,
-   every other request goes to the original doPost exactly as before.
-   The PIN is checked by the original doPost (by asking it for getState with the
-   same PIN), and the data it returns is what goes into the PDF. */
-(function installBillingRoute_() {
-  if (typeof doPost !== 'function' || doPost.billingRoute_) return;
-  var original = doPost;
-  var routed = function (e) {
-    var body = null;
-    try { body = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (err) { body = null; }
-    if (!body || body.action !== 'sendMonthlyBilling') return original.apply(this, arguments);
-    try {
-      var probeText = JSON.stringify({ action: 'getState', args: [], pin: body.pin });
-      var probe = original({
-        postData: { contents: probeText, type: 'text/plain', length: probeText.length, name: 'postData' },
-        parameter: {}, parameters: {}, queryString: '', contentLength: probeText.length, contextPath: ''
-      });
-      var reply = JSON.parse(probe && typeof probe.getContent === 'function' ? probe.getContent() : String(probe));
-      if (!reply || !reply.ok) return billingJson_(reply || { ok: false, error: 'Could not check the PIN' });
-      var args = body.args || [];
-      return billingJson_({ ok: true, data: sendMonthlyBilling(args[0] || {}, reply.data) });
-    } catch (err) {
-      return billingJson_({ ok: false, error: (err && err.message) || String(err) });
-    }
-  };
-  routed.billingRoute_ = true;
-  doPost = routed;
-})();
-
-function billingJson_(obj) {
-  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }

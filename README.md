@@ -22,5 +22,7 @@ An installable phone app (PWA) for Jade Valerie's daily allowance and expenses.
 Change `mywallet-v1` in `sw.js` to `mywallet-v2` (and so on) so installed phones pick up the update.
 
 ## Monthly billing (BILLING button)
-1. In the Apps Script project, add a file **Billing.gs** with this repo's `Billing.gs` (Code.gs needs no change).
-2. **Deploy → Manage deployments → Edit → New version → Deploy** (keeps the same link).
+- **Billing.gs** is in the Apps Script project (copy kept here).
+- **Code.gs** has one extra line inside `API_`:
+  `sendMonthlyBilling:  function (a)    { return sendMonthlyBilling(a[0]); },`
+- Live since web-app **version 25** (Dec 3, 2026).
