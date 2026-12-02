@@ -15,14 +15,14 @@ An installable phone app (PWA) for Jade Valerie's daily allowance and expenses.
 | `index.html` | The app |
 | `manifest.webmanifest` | App name, colours, icons (makes it installable) |
 | `sw.js` | Lets the app open without signal |
-| `Billing.gs` | Copy of the Apps Script file behind the **BILLING** button (emails a monthly PDF). It runs in the Google Sheet's Apps Script, not here. |
+| `pdf-lib.min.js` | PDF maker used by the **BILLING** button (pdf-lib 1.17.1, MIT licence) |
 | `icon-*.png`, `apple-touch-icon.png`, `favicon.png` | App icons |
 
 ## After editing `index.html`
 Change `mywallet-v1` in `sw.js` to `mywallet-v2` (and so on) so installed phones pick up the update.
 
 ## Monthly billing (BILLING button)
-- **Billing.gs** is in the Apps Script project (copy kept here).
-- **Code.gs** has one extra line inside `API_`:
-  `sendMonthlyBilling:  function (a)    { return sendMonthlyBilling(a[0]); },`
-- Live since web-app **version 25** (Dec 3, 2026).
+Pick a month and tap **Share**: the phone builds the PDF itself (summary, breakdown by purpose,
+inflow by source, every transaction oldest first) and opens the share sheet — AirDrop, Messages,
+Mail, Save to Files. Nothing is emailed by Google, so no Apps Script change is needed.
+(The old `Billing.gs` file and the `sendMonthlyBilling` line in Code.gs are no longer used.)

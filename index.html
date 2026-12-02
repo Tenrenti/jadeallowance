@@ -448,7 +448,7 @@ applyTheme(UI_CACHE.theme);
         <small>EMAIL</small>
       </div>
       <div class="email-control">
-        <button class="billbtn" id="billBtn" onclick="openBilling()" title="Send monthly billing" aria-label="Send monthly billing">
+        <button class="billbtn" id="billBtn" onclick="openBilling()" title="Monthly billing PDF" aria-label="Monthly billing PDF">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>
         </button>
         <small>BILLING</small>
@@ -609,7 +609,7 @@ applyTheme(UI_CACHE.theme);
 <div class="sheet" id="shBill">
   <div class="grab"></div>
   <div class="stitle">Monthly billing</div>
-  <div class="sdesc">Pick a month, then send. The email comes with a PDF of every peso in and out.</div>
+  <div class="sdesc">Pick a month, then share the PDF: AirDrop, Messages, Mail, or save it to Files.</div>
 
   <div class="mpick">
     <button class="mnav" id="bPrev" onclick="billStep(-1)" aria-label="Previous month">
@@ -640,10 +640,10 @@ applyTheme(UI_CACHE.theme);
     <span><i>⏱</i>By date, oldest first</span>
   </div>
 
-  <button class="btn send-bill" id="bSend" onclick="sendBilling()">
+  <button class="btn send-bill" id="bSend" onclick="shareBilling()">
     <span class="bspin"></span>
-    <svg class="bsend" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>
-    <span id="bSendTxt">Send email</span>
+    <svg class="bsend" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M5 11v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8"/></svg>
+    <span id="bSendTxt">Share PDF</span>
   </button>
   <button class="btn ghost" onclick="closeSheet()">Cancel</button>
 </div>
@@ -699,7 +699,7 @@ Object.defineProperty(google.script,'run',{get:function(){
     withSuccessHandler:function(f){ ok=f; return r; },
     withFailureHandler:function(f){ fail=f; return r; }
   };
-  ['getState','addTransaction','saveSettings','setAutoEmailEnabled','deleteEntry','sendMonthlyBilling'].forEach(function(name){
+  ['getState','addTransaction','saveSettings','setAutoEmailEnabled','deleteEntry'].forEach(function(name){
     r[name]=function(){
       var args=Array.prototype.slice.call(arguments);
       apiCall(name,args).then(function(d){ ok(d); }, function(e){ fail(e||new Error('Failed')); });
@@ -1065,8 +1065,10 @@ function toggleAutoEmail(enabled){
     .setAutoEmailEnabled(enabled);
 }
 
-/* ===== Monthly billing (button under EMAIL) ===== */
-var BILL={key:0,min:0,max:0,sending:false,shown:{inflow:0,outflow:0}};
+/* ===== Monthly billing PDF (button under EMAIL) =====
+   The phone builds the PDF itself (pdf-lib.min.js, bundled with the app) and opens
+   the share sheet: AirDrop, Messages, Mail, Save to Files… No email from Google. */
+var BILL={key:0,min:0,max:0,shown:{inflow:0,outflow:0},file:null,fileKey:null,err:null,seq:0};
 function monthKey(y,m){ return y*12+m; }
 function keyYear(k){ return Math.floor(k/12); }
 function keyMonth(k){ return k%12; }
@@ -1074,16 +1076,35 @@ function txnDate(v){                         // null when the date can't be read
   if(!v) return null;
   var s=String(v).trim(), iso=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
   if(iso) return new Date(+iso[1],+iso[2]-1,+iso[3]);
+  var mdy=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if(mdy) return new Date(+mdy[3],+mdy[1]-1,+mdy[2]);
   var t=Date.parse(s); return isNaN(t)?null:new Date(t);
 }
+function billNum(v){ var n=Number(String(v==null?'':v).replace(/[^0-9.\-]/g,'')); return isNaN(n)?0:n; }
 function billMonthStats(key){
   var st={inflow:0,outflow:0,count:0};
   ((S&&S.txns)||[]).forEach(function(t){
     var d=txnDate(t.date); if(!d || monthKey(d.getFullYear(),d.getMonth())!==key) return;
-    st.inflow+=Number(t.income)||0; st.outflow+=Number(t.expense)||0; st.count++;
+    st.inflow+=billNum(t.income); st.outflow+=billNum(t.expense); st.count++;
   });
   return st;
 }
+function canShareFiles(){
+  try{ return !!(navigator.canShare && navigator.share && navigator.canShare({files:[new File(['x'],'x.pdf',{type:'application/pdf'})]})); }
+  catch(e){ return false; }
+}
+function loadPdfLib(){
+  if(window.PDFLib) return Promise.resolve(window.PDFLib);
+  if(loadPdfLib._p) return loadPdfLib._p;
+  loadPdfLib._p=new Promise(function(res,rej){
+    var s=document.createElement('script'); s.src='pdf-lib.min.js'; s.async=true;
+    s.onload=function(){ window.PDFLib?res(window.PDFLib):rej(new Error('PDF tool did not load')); };
+    s.onerror=function(){ loadPdfLib._p=null; rej(new Error('Could not load the PDF tool')); };
+    document.head.appendChild(s);
+  });
+  return loadPdfLib._p;
+}
+
 function openBilling(){
   if(!S){ toast('Still loading — try again'); return; }
   var now=new Date(), cur=monthKey(now.getFullYear(),now.getMonth()), earliest=cur;
@@ -1098,7 +1119,6 @@ function openBilling(){
   openSheet('shBill');
 }
 function billStep(dir){
-  if(BILL.sending) return;
   var k=BILL.key+dir;
   if(k<BILL.min || k>BILL.max) return;
   BILL.key=k; paintBilling(dir);
@@ -1128,9 +1148,7 @@ function paintBilling(dir){
   document.getElementById('bCount').innerText=st.count;
   var net=st.inflow-st.outflow, nb=document.getElementById('bNet');
   nb.innerText=(net<0?'-':'+')+'₱'+fmt(net); nb.className=net<0?'neg':'';
-  var send=document.getElementById('bSend');
-  send.disabled = st.count===0;
-  document.getElementById('bSendTxt').innerText = st.count ? ('Email '+MONTHS[m]+' billing') : 'No transactions this month';
+  prepareBillPdf();
 }
 function tweenMoney(id,slot,to,prefix){
   var el=document.getElementById(id), from=BILL.shown[slot]||0, t0=null, dur=480;
@@ -1144,24 +1162,310 @@ function tweenMoney(id,slot,to,prefix){
   };
   el._raf=requestAnimationFrame(step);
 }
-function sendBilling(){
-  if(BILL.sending) return;
-  if(!navigator.onLine){ toast('You are offline'); return; }
-  var k=BILL.key, y=keyYear(k), m=keyMonth(k), label=MONTHS[m]+' '+y;
-  var btn=document.getElementById('bSend');
-  BILL.sending=true; btn.disabled=true; btn.classList.add('busy');
-  document.getElementById('bSendTxt').innerText='Making the PDF…';
-  var done=function(){ BILL.sending=false; btn.classList.remove('busy'); };
-  google.script.run
-    .withSuccessHandler(function(r){
-      done(); closeSheet(); soundIncome();
-      toast(label+' billing sent'+(r && r.to ? ' to '+r.to : '')+' ✓');
-    })
-    .withFailureHandler(function(err){
-      done(); paintBilling(0);
-      toast('Send failed: '+err.message);
-    })
-    .sendMonthlyBilling({year:y, month:m, label:label});
+function setBillBtn(state){
+  var btn=document.getElementById('bSend'), txt=document.getElementById('bSendTxt'), m=MONTHS[keyMonth(BILL.key)];
+  btn.classList.toggle('busy',state==='busy');
+  btn.disabled = (state==='busy' || state==='empty');
+  txt.innerText = state==='empty' ? 'No transactions this month'
+    : state==='busy' ? 'Preparing PDF…'
+    : state==='error' ? 'Could not make the PDF — tap to retry'
+    : (canShareFiles() ? 'Share '+m+' PDF' : 'Download '+m+' PDF');
+}
+/* the PDF is made as soon as a month is picked, so the tap on Share opens
+   the share sheet right away (iPhone only allows it straight after a tap) */
+function prepareBillPdf(){
+  var k=BILL.key, my=++BILL.seq;
+  BILL.file=null; BILL.fileKey=null; BILL.err=null;
+  if(!billMonthStats(k).count){ setBillBtn('empty'); return; }
+  setBillBtn('busy');
+  clearTimeout(prepareBillPdf._t);
+  prepareBillPdf._t=setTimeout(function(){
+    var rep=billingReport(k);
+    loadPdfLib().then(function(lib){ return buildBillingPdf(lib,rep); }).then(function(bytes){
+      if(my!==BILL.seq) return;
+      BILL.file=new File([bytes],'Jade Expense Billing - '+rep.label+'.pdf',{type:'application/pdf'});
+      BILL.fileKey=k; setBillBtn('ready');
+    }).catch(function(e){
+      if(my!==BILL.seq) return;
+      BILL.err=e; setBillBtn('error');
+      try{ console.error('[billing]',e); }catch(_){}
+    });
+  },200);
+}
+function shareBilling(){
+  if(BILL.err){ prepareBillPdf(); return; }
+  var f=BILL.file;
+  if(!f || BILL.fileKey!==BILL.key) return;
+  var label=MONTHS[keyMonth(BILL.key)]+' '+keyYear(BILL.key);
+  if(canShareFiles()){
+    navigator.share({files:[f], title:'Jade’s expense billing — '+label})
+      .then(function(){ closeSheet(); soundIncome(); toast(label+' PDF shared ✓'); })
+      .catch(function(e){ if(e && e.name==='AbortError') return; downloadBillPdf(f); });
+  } else downloadBillPdf(f);
+}
+function downloadBillPdf(f){
+  var url=URL.createObjectURL(f), a=document.createElement('a');
+  a.href=url; a.download=f.name; a.rel='noopener';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(url); },60000);
+  toast('PDF saved: '+f.name);
+}
+
+/* ----- numbers for one month: same rules the app uses ----- */
+function billingReport(k){
+  var y=keyYear(k), m=keyMonth(k), list=(S&&S.txns)||[], rows=[];
+  list.forEach(function(t,i){
+    var d=txnDate(t.date); if(!d) return;
+    rows.push({ date:d, income:billNum(t.income), expense:billNum(t.expense),
+      type:String(t.type==null?'':t.type).trim()||'—',
+      balance:(t.balance===''||t.balance==null||isNaN(Number(t.balance)))?null:Number(t.balance),
+      order:list.length-i });               // the app lists newest first
+  });
+  var day=function(d){ return new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime(); };
+  rows.sort(function(a,b){ return day(a.date)-day(b.date) || a.order-b.order; });
+  var start=new Date(y,m,1), end=new Date(y,m+1,1), before=[], inMonth=[];
+  rows.forEach(function(r){ if(r.date<start) before.push(r); else if(r.date<end) inMonth.push(r); });
+  var inflow=0, outflow=0;
+  inMonth.forEach(function(r){ inflow+=r.income; outflow+=r.expense; });
+  var opening=null;
+  if(inMonth.length && inMonth[0].balance!=null) opening=inMonth[0].balance-inMonth[0].income+inMonth[0].expense;
+  else if(before.length && before[before.length-1].balance!=null) opening=before[before.length-1].balance;
+  var run=opening, ledger=[];
+  inMonth.forEach(function(r){
+    if(r.balance!=null) run=r.balance; else if(run!=null) run=run+r.income-r.expense;
+    ledger.push({date:r.date,type:r.type,income:r.income,expense:r.expense,balance:run});
+  });
+  var closing=ledger.length?ledger[ledger.length-1].balance:opening;
+  var now=new Date(), isCurrent=(y===now.getFullYear() && m===now.getMonth());
+  var lastDay=isCurrent?now.getDate():new Date(y,m+1,0).getDate();
+  var groups=function(field,total){
+    var map={}, out=[];
+    inMonth.forEach(function(r){
+      var amt=r[field]; if(!amt) return;
+      var name=String(r.type).split(':')[0].trim()||r.type, key=name.toLowerCase();
+      if(!map[key]){ map[key]={name:name,amount:0,count:0}; out.push(map[key]); }
+      map[key].amount+=amt; map[key].count++;
+    });
+    out.sort(function(a,b){ return b.amount-a.amount; });
+    out.forEach(function(g){ g.share=total?g.amount/total:0; });
+    return out;
+  };
+  var mon=MONTHS[m].slice(0,3);
+  return { label:MONTHS[m]+' '+y, mon:mon, isCurrent:isCurrent,
+    period:mon+' 1 – '+mon+' '+lastDay+', '+y,
+    generated:shortDate(now)+', '+timeNow(),
+    count:inMonth.length, inflow:inflow, outflow:outflow, net:inflow-outflow,
+    opening:opening, closing:closing, days:lastDay, perDay:lastDay?outflow/lastDay:0,
+    outGroups:groups('expense',outflow), inGroups:groups('income',inflow), ledger:ledger };
+}
+
+/* ----- the PDF itself (A4) ----- */
+async function buildBillingPdf(L, r){
+  var doc=await L.PDFDocument.create();
+  doc.setTitle('Jade Expense Billing - '+r.label); doc.setAuthor('My Wallet');
+  doc.setCreator('My Wallet'); doc.setProducer('My Wallet'); doc.setSubject('Monthly expense billing');
+  var F=await doc.embedFont(L.StandardFonts.Helvetica),
+      B=await doc.embedFont(L.StandardFonts.HelveticaBold),
+      I=await doc.embedFont(L.StandardFonts.HelveticaOblique);
+  var hex=function(h){ return L.rgb(parseInt(h.substr(1,2),16)/255,parseInt(h.substr(3,2),16)/255,parseInt(h.substr(5,2),16)/255); };
+  var C={v:hex('#4C1D95'),v3:hex('#7C3AED'),lil:hex('#EDE9FE'),lil2:hex('#C4B5FD'),lil3:hex('#DDD6FE'),line:hex('#E4DEF5'),
+    muted:hex('#6B6385'),ink:hex('#1E1B2E'),zebra:hex('#F8F6FE'),white:L.rgb(1,1,1),green:hex('#047857'),gbar:hex('#10B981'),
+    gbar2:hex('#D1FAE5'),gbg:hex('#ECFDF5'),red:hex('#B91C1C'),rbg:hex('#FEF2F2'),amber:hex('#92400E'),amberBg:hex('#FEF3C7')};
+  var W=595.28, H=841.89, M=36, FOOT=M+22, CW=W-2*M;
+
+  // the built-in PDF fonts only know Western characters: swap or drop the rest (emoji etc.)
+  var ok={}; F.getCharacterSet().forEach(function(c){ ok[c]=1; });
+  var SWAP={'₱':'PHP ','−':'-',' ':' ',' ':' ',' ':' '};
+  var clean=function(s){
+    var out=''; Array.from(String(s==null?'':s)).forEach(function(ch){
+      if(SWAP[ch]!=null) out+=SWAP[ch]; else if(ok[ch.codePointAt(0)]) out+=ch;
+    });
+    return out.replace(/\s+/g,' ').trim();
+  };
+  var tw=function(s,size,font){ return font.widthOfTextAtSize(clean(s),size); };
+  var fit=function(s,size,font,max){
+    s=clean(s); if(font.widthOfTextAtSize(s,size)<=max) return s;
+    while(s.length && font.widthOfTextAtSize(s+'…',size)>max) s=s.slice(0,-1);
+    return s+'…';
+  };
+  var wrap=function(s,size,font,max,maxLines){
+    var words=clean(s).split(' '), lines=[], cur='';
+    words.forEach(function(w){
+      var t=cur?cur+' '+w:w;
+      if(font.widthOfTextAtSize(t,size)<=max) cur=t;
+      else { if(cur) lines.push(cur); cur=font.widthOfTextAtSize(w,size)<=max?w:fit(w,size,font,max); }
+    });
+    if(cur) lines.push(cur);
+    if(!lines.length) lines=[''];
+    if(lines.length>maxLines){ lines=lines.slice(0,maxLines); lines[maxLines-1]=fit(lines[maxLines-1]+' …',size,font,max); }
+    return lines;
+  };
+  var amt=function(n,signed){
+    n=Number(n)||0; var neg=n<0, p=Math.abs(n).toFixed(2).split('.');
+    return (signed&&neg?'-':'')+p[0].replace(/\B(?=(\d{3})+(?!\d))/g,',')+'.'+p[1];
+  };
+  var peso=function(n,signed){ return 'PHP '+amt(signed?n:Math.abs(n),signed); };
+  var spacing=function(pg,n){ if(L.setCharacterSpacing) pg.pushOperators(L.setCharacterSpacing(n)); };
+
+  var pages=[], page, y;
+  var text=function(s,x,yy,size,font,color,align){
+    s=clean(s); var w=font.widthOfTextAtSize(s,size);
+    if(align==='right') x-=w; else if(align==='center') x-=w/2;
+    page.drawText(s,{x:x,y:yy,size:size,font:font,color:color});
+  };
+  var rrect=function(x,top,w,h,rad,fill,border){
+    var p='M '+rad+' 0 H '+(w-rad)+' Q '+w+' 0 '+w+' '+rad+' V '+(h-rad)+' Q '+w+' '+h+' '+(w-rad)+' '+h+
+          ' H '+rad+' Q 0 '+h+' 0 '+(h-rad)+' V '+rad+' Q 0 0 '+rad+' 0 Z';
+    var o={x:x,y:top,color:fill}; if(border){ o.borderColor=border; o.borderWidth=0.7; }
+    page.drawSvgPath(p,o);
+  };
+  var newPage=function(){
+    page=doc.addPage([W,H]); pages.push(page);
+    // slim header on continuation pages
+    page.drawRectangle({x:0,y:H-26,width:W,height:26,color:C.v});
+    text('JADE VALERIE’S EXPENSES  ·  '+r.label.toUpperCase()+' BILLING',M,H-17,7.5,B,C.lil3);
+    y=H-26-22;
+  };
+  var room=function(h){ if(y-h<FOOT){ newPage(); return true; } return false; };
+  var section=function(title,need){
+    room(need||60);
+    text(title,M,y-12,12,B,C.v); y-=24;
+  };
+
+  // ---- page 1 header band ----
+  page=doc.addPage([W,H]); pages.push(page);
+  var bandH=104;
+  page.drawRectangle({x:0,y:H-bandH,width:W,height:bandH,color:C.v});
+  page.drawRectangle({x:0,y:H-bandH,width:W,height:3,color:C.v3});
+  spacing(page,1.6); text('MONTHLY EXPENSE BILLING',M,H-34,8,B,C.lil2); spacing(page,0);
+  text(r.label,M,H-64,26,B,C.white);
+  text('Jade Valerie’s Expenses',M,H-84,10.5,F,C.lil3);
+  text('PERIOD',W-M,H-42,7,B,C.lil2,'right');
+  text(r.period,W-M,H-56,11,B,C.white,'right');
+  text('Generated '+r.generated,W-M,H-84,8.5,F,C.lil3,'right');
+  y=H-bandH-20;
+
+  if(r.isCurrent){
+    rrect(M,y,CW,24,6,C.amberBg);
+    text('This month is still in progress. Figures cover up to '+r.period+'.',M+12,y-15.5,9,F,C.amber);
+    y-=36;
+  }
+
+  // ---- summary tiles ----
+  section('Summary',110);
+  var gap=8, tW=(CW-3*gap)/4, tH=56;
+  [['Opening balance', r.opening==null?'—':peso(r.opening,true), C.ink, C.lil],
+   ['Total inflow', '+ '+peso(r.inflow), C.green, C.gbg],
+   ['Total outflow', '- '+peso(r.outflow), C.red, C.rbg],
+   ['Closing balance', r.closing==null?'—':peso(r.closing,true), C.ink, C.lil]].forEach(function(t,i){
+    var x=M+i*(tW+gap);
+    rrect(x,y,tW,tH,8,t[3],C.line);
+    spacing(page,0.8); text(t[0].toUpperCase(),x+11,y-17,7,B,C.muted); spacing(page,0);
+    var size=13; while(size>8 && tw(t[1],size,B)>tW-22) size-=0.5;
+    text(t[1],x+11,y-40,size,B,t[2]);
+  });
+  y-=tH+16;
+  text('Net change:',M,y,8.5,F,C.muted);
+  text((r.net<0?'- ':'+ ')+peso(r.net),M+tw('Net change:',8.5,F)+4,y,8.5,B,r.net<0?C.red:C.green);
+  var tl='Transactions:', tv=String(r.count), tx0=W/2-(tw(tl,8.5,F)+4+tw(tv,8.5,B))/2;
+  text(tl,tx0,y,8.5,F,C.muted);
+  text(tv,tx0+tw(tl,8.5,F)+4,y,8.5,B,C.ink);
+  var avg=peso(r.perDay)+' ('+r.days+' days)';
+  text(avg,W-M,y,8.5,B,C.ink,'right');
+  text('Average outflow per day:',W-M-tw(avg,8.5,B)-4,y,8.5,F,C.muted,'right');
+  y-=26;
+
+  // ---- breakdown tables ----
+  var groupTable=function(title,list,total,first,barC,barBg,valC){
+    section(title,70);
+    if(!list.length){ text('None this month.',M,y-4,9,I,C.muted); y-=22; return; }
+    var cols=[{w:CW-40-90-48-120,t:first},{w:40,t:'TIMES',a:'center'},{w:90,t:'AMOUNT (PHP)',a:'right'},{w:48,t:'SHARE',a:'right'},{w:120,t:''}];
+    var head=function(){
+      rrect(M,y,CW,20,5,C.v);
+      var x=M; cols.forEach(function(c){
+        var tx=c.a==='right'?x+c.w-8:c.a==='center'?x+c.w/2:x+8;
+        spacing(page,0.5); text(c.t,tx,y-13.5,7,B,C.white,c.a); spacing(page,0); x+=c.w; });
+      y-=20;
+    };
+    head();
+    list.forEach(function(g,i){
+      if(room(20)) head();
+      if(i%2) page.drawRectangle({x:M,y:y-19,width:CW,height:19,color:C.zebra});
+      page.drawLine({start:{x:M,y:y-19},end:{x:M+CW,y:y-19},thickness:0.5,color:C.line});
+      var x=M;
+      text(fit(g.name,9.5,B,cols[0].w-14),x+8,y-13,9.5,B,C.ink); x+=cols[0].w;
+      text(String(g.count),x+cols[1].w/2,y-13,9.5,F,C.ink,'center'); x+=cols[1].w;
+      text(amt(g.amount),x+cols[2].w-8,y-13,9.5,B,valC,'right'); x+=cols[2].w;
+      text(Math.round(g.share*100)+'%',x+cols[3].w-8,y-13,9.5,F,C.ink,'right'); x+=cols[3].w;
+      var bw=cols[4].w-20; rrect(x+12,y-7,bw,5,2.5,barBg);
+      var fw=Math.max(3,bw*Math.min(1,g.share)); rrect(x+12,y-7,fw,5,2.5,barC);
+      y-=19;
+    });
+    room(22);
+    rrect(M,y-2,CW,20,5,C.lil);
+    var x=M;
+    text('TOTAL',x+8,y-15,9,B,C.v); x+=cols[0].w;
+    text(String(list.reduce(function(s,g){return s+g.count;},0)),x+cols[1].w/2,y-15,9,B,C.v,'center'); x+=cols[1].w;
+    text(amt(total),x+cols[2].w-8,y-15,9,B,valC,'right'); x+=cols[2].w;
+    text('100%',x+cols[3].w-8,y-15,9,B,C.v,'right');
+    y-=40;
+  };
+  groupTable('Outflow by purpose',r.outGroups,r.outflow,'PURPOSE',C.v3,C.lil,C.red);
+  groupTable('Inflow by source',r.inGroups,r.inflow,'SOURCE',C.gbar,C.gbar2,C.green);
+
+  // ---- every transaction, oldest first ----
+  section('All transactions (oldest first)',80);
+  var L2=[{w:24,t:'#',a:'center'},{w:70,t:'DATE'},{w:CW-24-70-72-72-82,t:'PURPOSE'},
+          {w:72,t:'INFLOW',a:'right'},{w:72,t:'OUTFLOW',a:'right'},{w:82,t:'BALANCE',a:'right'}];
+  var head2=function(){
+    rrect(M,y,CW,20,5,C.v);
+    var x=M; L2.forEach(function(c){
+      var tx=c.a==='right'?x+c.w-8:c.a==='center'?x+c.w/2:x+8;
+      spacing(page,0.5); text(c.t,tx,y-13.5,7,B,C.white,c.a); spacing(page,0); x+=c.w; });
+    y-=20;
+  };
+  head2();
+  var cell=function(i,s,font,color,yy){
+    var x=M; for(var k=0;k<i;k++) x+=L2[k].w;
+    var c=L2[i], tx=c.a==='right'?x+c.w-8:c.a==='center'?x+c.w/2:x+8;
+    text(s,tx,yy,9,font,color,c.a);
+  };
+  if(r.opening!=null){
+    page.drawLine({start:{x:M,y:y-18},end:{x:M+CW,y:y-18},thickness:0.5,color:C.line});
+    cell(1,r.mon+' 1',I,C.muted,y-12.5); cell(2,'Opening balance',I,C.muted,y-12.5);
+    cell(5,amt(r.opening,true),I,C.muted,y-12.5);
+    y-=18;
+  }
+  r.ledger.forEach(function(t,i){
+    var lines=wrap(t.type,9,F,L2[2].w-14,3), h=Math.max(19,lines.length*11+8);
+    if(room(h)) head2();
+    if(i%2) page.drawRectangle({x:M,y:y-h,width:CW,height:h,color:C.zebra});
+    page.drawLine({start:{x:M,y:y-h},end:{x:M+CW,y:y-h},thickness:0.5,color:C.line});
+    var ty=y-13;
+    cell(0,String(i+1),F,C.muted,ty);
+    cell(1,shortDate(t.date),F,C.ink,ty);
+    lines.forEach(function(ln,j){ var x=M+L2[0].w+L2[1].w+8; page.drawText(ln,{x:x,y:ty-j*11,size:9,font:F,color:C.ink}); });
+    if(t.income) cell(3,amt(t.income),B,C.green,ty);
+    if(t.expense) cell(4,amt(t.expense),B,C.red,ty);
+    cell(5,t.balance==null?'—':amt(t.balance,true),F,t.balance!=null&&t.balance<0?C.red:C.ink,ty);
+    y-=h;
+  });
+  room(24);
+  rrect(M,y-2,CW,20,5,C.lil);
+  cell(2,'TOTAL',B,C.v,y-15); cell(3,amt(r.inflow),B,C.green,y-15); cell(4,amt(r.outflow),B,C.red,y-15);
+  cell(5,r.closing==null?'—':amt(r.closing,true),B,C.v,y-15);
+  y-=36;
+  room(30);
+  text('Prepared automatically by My Wallet from the Google Sheet records. Amounts are in Philippine pesos (PHP).',M,y,8,I,C.muted);
+
+  // ---- footer on every page ----
+  pages.forEach(function(pg,i){
+    page=pg;
+    page.drawLine({start:{x:M,y:M+8},end:{x:W-M,y:M+8},thickness:0.5,color:C.line});
+    text('Jade Valerie’s Expenses  ·  '+r.label+' billing',M,M-4,7.5,F,C.muted);
+    text('Page '+(i+1)+' of '+pages.length,W-M,M-4,7.5,F,C.muted,'right');
+  });
+  return await doc.save();
 }
 
 /* ===== Allowance ===== */
