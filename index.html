@@ -246,6 +246,18 @@ body{font-family:'Inter',system-ui,sans-serif;background:
   box-shadow:0 8px 18px -8px rgba(var(--sh-rgb),.9),0 1px 1px rgba(255,255,255,.3) inset;
   transition:transform .2s var(--spring)}
 .noterow .send:active{transform:scale(.9)}
+.noterow input.iconin{flex:0 0 52px;width:52px;padding:10px 4px;text-align:center;font-size:21px;font-weight:700;
+  color:var(--violet2)}
+.noterow input.iconin::placeholder{opacity:.45}
+.iconhint{font-size:10px;color:var(--muted);margin:-3px 0 10px 4px}
+
+/* agency logos and custom icons in the transaction list */
+.tic.logo{background:#fff;border:1px solid var(--line);padding:5px;
+  box-shadow:0 1px 1px rgba(255,255,255,.9) inset,0 6px 14px -8px rgba(var(--sh-rgb),.45)}
+.tic.logo img{width:100%;height:100%;object-fit:contain;display:block}
+.tic.emo{font-size:21px;line-height:1}
+.opt .b.blogo{background:#fff;border:1px solid var(--line);padding:4px}
+.opt .b.blogo img{width:100%;height:100%;object-fit:contain;display:block}
 
 .daterow{display:flex;align-items:center;gap:8px;margin-bottom:8px}
 .daterow label{font-size:11px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:var(--muted);
@@ -512,7 +524,7 @@ applyTheme(UI_CACHE.theme);
   <div class="stitle">Select income type</div>
   <div class="sdesc">Where is this money coming from?</div>
   <div class="opt" onclick="pickIncome('Remittance')"><div class="b">RM</div><b>Remittance</b></div>
-  <div class="opt" onclick="pickIncome('Pension Account')"><div class="b">PA</div><b>Pension Account</b></div>
+  <div class="opt" onclick="pickIncome('Pension Account')"><div class="b blogo"><img src="logo-landbank.png" alt="Land Bank"></div><b>Pension Account</b></div>
   <div class="opt" onclick="pickIncome('VJAN')"><div class="b">VJ</div><b>VJAN</b></div>
 
   <div id="incAmtSection" style="display:none; margin-top:14px;">
@@ -531,7 +543,7 @@ applyTheme(UI_CACHE.theme);
 <div class="sheet" id="shCustom">
   <div class="grab"></div>
   <div class="stitle">Custom Expense</div>
-  <div class="sdesc">Enter amount, tap a category — or type a custom name and send</div>
+  <div class="sdesc">Enter amount, tap a category — or type a custom name (with an icon if you like) and send</div>
 
   <div class="amtbox"><span>₱</span><input id="cAmt" type="text" inputmode="decimal" placeholder="0.00" oninput="groupAmount(this)"></div>
   <div class="quick">
@@ -552,11 +564,13 @@ applyTheme(UI_CACHE.theme);
   <div id="customCats"></div>
 
   <div class="noterow">
+    <input id="cIcon" class="iconin" type="text" placeholder="🙂" aria-label="Icon: one character or emoji" autocomplete="off" autocorrect="off" spellcheck="false" oninput="oneIcon(this)" onkeydown="if(event.key==='Enter')submitNote()">
     <input id="cNote" type="text" placeholder="Type a custom name…" onkeydown="if(event.key==='Enter')submitNote()">
     <button class="send" onclick="submitNote()" title="Log custom expense">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>
     </button>
   </div>
+  <div class="iconhint">Icon is optional: one character or one emoji.</div>
 
   <div class="daterow">
     <label for="cDate">Date</label>
@@ -789,20 +803,84 @@ function fmtShort(n){return (Number(n)||0).toLocaleString('en-PH',{maximumFracti
 function esc(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
 
 /* maps a transaction type to an emoji prefix and optional colour class */
+/* ===== agency logos (from the Agency Logos folder) ===== */
+var LOGOS=[
+  {rx:/pag[\s\-\u2010-\u2015_.]*ibig|\bhdmf\b/i, src:'logo-pagibig.png', alt:'Pag-IBIG'},
+  {rx:/pension[\s\-_]*account/i,                 src:'logo-landbank.png', alt:'Land Bank'}
+];
+function logoFor(text){
+  for(var i=0;i<LOGOS.length;i++){ if(LOGOS[i].rx.test(String(text||''))) return LOGOS[i]; }
+  return null;
+}
+
+/* ===== one-character icons on custom entries =====
+   Saved in the sheet as "<icon> <name>", e.g. "🍔 Lunch". A letter or digit is saved
+   circled ("Ⓙ Jollibee") so names that simply start with a short word stay as they are. */
+var SEG=null; try{ SEG=new Intl.Segmenter(undefined,{granularity:'grapheme'}); }catch(e){ SEG=null; }
+function graphemes(s){
+  s=String(s||''); var out=[];
+  if(SEG){ var it=SEG.segment(s)[Symbol.iterator](), r; while(!(r=it.next()).done) out.push(r.value.segment); return out; }
+  Array.from(s).forEach(function(c){                 // older phones: glue emoji parts together
+    var cp=c.codePointAt(0), prev=out.length?out[out.length-1]:'';
+    var glue=cp===0x200D||(cp>=0xFE00&&cp<=0xFE0F)||(cp>=0x1F3FB&&cp<=0x1F3FF)||cp===0x20E3||(cp>=0xE0020&&cp<=0xE007F)||/\u200D$/.test(prev);
+    if(glue&&out.length) out[out.length-1]+=c; else out.push(c);
+  });
+  return out;
+}
+var RX_WORD; try{ RX_WORD=new RegExp('[\\p{L}\\p{Nd}]','u'); }catch(e){ RX_WORD=/[A-Za-z0-9\u00C0-\u024F]/; }
+function isIconGrapheme(g){
+  if(!g || /\s/.test(g)) return false;
+  if(/\u20E3/.test(g)) return true;                 // keycap emoji like 1️⃣
+  if(RX_WORD.test(g)) return false;                  // plain letters / digits are words, not icons
+  return !/^[-\u2010-\u2015.,;:!?'"()\[\]{}\/\\&+*#%@=<>_|~`^$]$/.test(g);
+}
+function toStoredIcon(g){
+  if(/^[A-Za-z]$/.test(g)) return String.fromCodePoint(0x24B6+g.toUpperCase().charCodeAt(0)-65);
+  if(/^[1-9]$/.test(g)) return String.fromCodePoint(0x2460+(+g)-1);
+  if(g==='0') return '\u24EA';
+  return g;
+}
+function fromStoredIcon(g){
+  var cp=g.codePointAt(0);
+  if(cp>=0x24B6&&cp<=0x24CF) return String.fromCharCode(65+cp-0x24B6);
+  if(cp>=0x24D0&&cp<=0x24E9) return String.fromCharCode(65+cp-0x24D0);
+  if(cp>=0x2460&&cp<=0x2468) return String(cp-0x2460+1);
+  if(cp===0x24EA) return '0';
+  return g;
+}
+function splitIcon(type){
+  var s=String(type||''), g=graphemes(s.slice(0,32))[0]||'';
+  if(!g || s.charAt(g.length)!==' ' || !isIconGrapheme(g)) return null;
+  var rest=s.slice(g.length+1).trim();
+  return rest ? {icon:fromStoredIcon(g), text:rest} : null;
+}
+function oneIcon(el){                                  // keep only the last character typed
+  var g=graphemes(String(el.value).replace(/\s+/g,''));
+  var v=g.length?g[g.length-1]:'';
+  if(/^[a-z]$/.test(v)) v=v.toUpperCase();
+  if(el.value!==v) el.value=v;
+}
+
+/* what a transaction row shows: label text, colour, and the picture in its round tile */
 function txnLook(type){
   var raw=String(type||'—');
-  var low=raw.toLowerCase();
+  var split=splitIcon(raw), text=split?split.text:raw;
+  var logo=logoFor(text);
+  var low=text.toLowerCase();
   var emoji='', css='';
   var root=low.split(':')[0].trim();
-  if(low.indexOf('allowance')>-1){emoji='💵 ';}
-  if(low.indexOf('medicine')>-1){emoji='💊 ';}
-  if(low.indexOf('consultation')>-1 || low.indexOf('doctor')>-1){emoji='🩺 ';}
-  if(low.indexOf('laundry')>-1){emoji='🧺 ';css='tx-laundry';}
-  // an icon set in Settings wins; plain letters like "MS" only show on the button
-  ((S&&S.expenseCats)||[]).forEach(function(c){
-    if(String(c.name).toLowerCase()===root && c.icon) emoji=/[A-Za-z0-9]/.test(c.icon)?'':c.icon+' ';
-  });
-  return {label:emoji+raw, css:css};
+  if(low.indexOf('laundry')>-1){css='tx-laundry';}
+  if(!split && !logo){
+    if(low.indexOf('allowance')>-1){emoji='💵 ';}
+    if(low.indexOf('medicine')>-1){emoji='💊 ';}
+    if(low.indexOf('consultation')>-1 || low.indexOf('doctor')>-1){emoji='🩺 ';}
+    if(low.indexOf('laundry')>-1){emoji='🧺 ';}
+    // an icon set in Settings wins; plain letters like "MS" only show on the button
+    ((S&&S.expenseCats)||[]).forEach(function(c){
+      if(String(c.name).toLowerCase()===root && c.icon) emoji=/[A-Za-z0-9]/.test(c.icon)?'':c.icon+' ';
+    });
+  }
+  return {label:emoji+text, css:css, logo:logo, icon:split?split.icon:''};
 }
 
 function toast(msg){
@@ -964,7 +1042,9 @@ function render(stForced){
     var row = document.createElement('div');
     row.className = 'txw' + (t.pending?' pending fresh':'');
     row.innerHTML = '<div class="tx" id="tx-'+(t.pending?('p'+t.tempId):t.row)+'">' +
-      '<div class="tic '+(isInc?'in':'out')+'">'+icon+'</div>' +
+      (look.logo ? '<div class="tic logo"><img src="'+look.logo.src+'" alt="'+look.logo.alt+'"></div>'
+        : look.icon ? '<div class="tic emo '+(isInc?'in':'out')+'">'+esc(look.icon)+'</div>'
+        : '<div class="tic '+(isInc?'in':'out')+'">'+icon+'</div>') +
       '<div class="tmeta"><b class="'+look.css+'">'+esc(look.label)+'</b><small>'+esc(t.date)+
         (t.pending?' · <em>saving…</em>':'')+'</small></div>' +
       '<div class="tamt"><b class="'+(isInc?'pos':'neg')+'">'+(isInc?'+':'-')+'₱'+fmt(amt)+'</b>' +
@@ -1242,7 +1322,8 @@ function billingReport(k){
     var map={}, out=[];
     inMonth.forEach(function(r){
       var amt=r[field]; if(!amt) return;
-      var name=String(r.type).split(':')[0].trim()||r.type, key=name.toLowerCase();
+      var base=String(r.type), sp=splitIcon(base); if(sp) base=sp.text;
+      var name=base.split(':')[0].trim()||base, key=name.toLowerCase();
       if(!map[key]){ map[key]={name:name,amount:0,count:0}; out.push(map[key]); }
       map[key].amount+=amt; map[key].count++;
     });
@@ -1531,7 +1612,9 @@ function renderCustomCats(){
   box._key=key; box.innerHTML='';
   cats.forEach(function(c){
     var o=document.createElement('div'); o.className='opt';
-    var b=document.createElement('div'); b.className='b'; b.textContent=iconText(c);
+    var b=document.createElement('div'), lg=logoFor(c.name);
+    if(lg){ b.className='b blogo'; var im=document.createElement('img'); im.src=lg.src; im.alt=lg.alt; b.appendChild(im); }
+    else { b.className='b'; b.textContent=iconText(c); }
     var n=document.createElement('b'); n.textContent=c.name;
     o.appendChild(b); o.appendChild(n);
     o.addEventListener('click',function(){ submitCustom(c.name); });
@@ -1610,6 +1693,7 @@ function setToday(id){ document.getElementById(id).value = isoToday(); }
 function openCustom(){
   document.getElementById('cAmt').value = '';
   document.getElementById('cNote').value = '';
+  document.getElementById('cIcon').value = '';
   setToday('cDate');
   paintMissed();
   openSheet('shCustom');
@@ -1626,13 +1710,15 @@ function submitCustom(cat){ logExpense(cat); }
 function submitNote(){
   var note = document.getElementById('cNote').value.trim();
   if(!note){ toast('Type a name first'); focusSoon('cNote'); return; }
-  logExpense(note);
+  var ic = document.getElementById('cIcon').value.trim();
+  logExpense(ic ? toStoredIcon(ic)+' '+note : note);
 }
 
 /* ===== Delete ===== */
 function openPasscode(tx){
   delTx = tx;
-  document.getElementById('pTitle').innerText = tx.type || 'Transaction';
+  var lk = txnLook(tx.type);
+  document.getElementById('pTitle').innerText = tx.type ? ((lk.icon?lk.icon+'  ':'')+lk.label) : 'Transaction';
   document.getElementById('pSub').innerText = tx.date + ' • ₱' + fmt(tx.income || tx.expense);
   document.getElementById('pIn').value = '';
   openSheet('shPass');

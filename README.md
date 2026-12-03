@@ -16,6 +16,7 @@ An installable phone app (PWA) for Jade Valerie's daily allowance and expenses.
 | `manifest.webmanifest` | App name, colours, icons (makes it installable) |
 | `sw.js` | Lets the app open without signal |
 | `pdf-lib.min.js` | PDF maker used by the **BILLING** button (pdf-lib 1.17.1, MIT licence) |
+| `logo-pagibig.png`, `logo-landbank.png` | Agency logos shown in the transaction list (from the Agency Logos folder) |
 | `icon-*.png`, `apple-touch-icon.png`, `favicon.png` | App icons |
 
 ## After editing `index.html`
@@ -26,3 +27,10 @@ Pick a month and tap **Share**: the phone builds the PDF itself (summary, breakd
 inflow by source, every transaction oldest first) and opens the share sheet — AirDrop, Messages,
 Mail, Save to Files. Nothing is emailed by Google, so no Apps Script change is needed.
 (The old `Billing.gs` file and the `sendMonthlyBilling` line in Code.gs are no longer used.)
+
+## Icons in the transaction list
+- **Pag-IBIG logo**: any entry with pag-ibig / pagibig / pag ibig / PAG-IBIG / HDMF in its name.
+- **Land Bank logo**: Pension Account entries (also on the Income picker).
+- **Custom icon**: when logging a custom expense, the small box left of the name takes one
+  character or one emoji. It is saved in the sheet in front of the name, e.g. `🍔 Lunch`
+  (a letter is saved circled, e.g. `Ⓙ Jollibee`, so it isn't mistaken for a word).

@@ -2,7 +2,7 @@
    Keeps a copy of the app's own files on the phone so it opens even without signal.
    Money data is NOT stored here — it always comes live from Google.
    When you change index.html, bump the version below so phones pick up the update. */
-const CACHE = 'mywallet-v3';
+const CACHE = 'mywallet-v4';
 const SHELL = [
   './',
   'index.html',
@@ -12,7 +12,9 @@ const SHELL = [
   'icon-maskable-512.png',
   'apple-touch-icon.png',
   'favicon.png',
-  'pdf-lib.min.js'
+  'pdf-lib.min.js',
+  'logo-pagibig.png',
+  'logo-landbank.png'
 ];
 
 self.addEventListener('install', function (e) {
