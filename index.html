@@ -276,6 +276,9 @@ body{font-family:'Inter',system-ui,sans-serif;background:
   background:linear-gradient(170deg,var(--card2),var(--card3));
   box-shadow:0 2px 6px -3px rgba(var(--sh-rgb),.2) inset;transition:border-color .3s,box-shadow .3s}
 .amtbox:focus-within{border-color:var(--violet3);box-shadow:0 0 18px -5px rgba(var(--ac-rgb),.9)}
+.amtbox.pass-ok{border-color:var(--green)!important;box-shadow:0 0 20px -4px rgba(16,185,129,.85)!important;
+  transition:border-color .2s var(--ease),box-shadow .2s var(--ease)}
+.amtbox.pass-ok span{animation:balpop .45s var(--spring)}
 .amtbox span{font-size:20px;font-weight:700;color:var(--muted)}
 .amtbox input{border:0;outline:0;font-family:inherit;font-size:25px;font-weight:800;width:100%;
   letter-spacing:-1px;color:var(--text);background:transparent}
@@ -605,9 +608,9 @@ applyTheme(UI_CACHE.theme);
 <div class="sheet" id="shPass">
   <div class="grab"></div>
   <div class="stitle">Delete entry</div>
-  <div class="sdesc">Enter passcode to permanently remove this row.</div>
+  <div class="sdesc" id="pDesc">Enter passcode to permanently remove this row.</div>
   <div class="dcard"><b id="pTitle">—</b><small id="pSub"></small></div>
-  <div class="amtbox"><span>🔒</span><input id="pIn" type="password" inputmode="numeric" placeholder="Passcode"></div>
+  <div class="amtbox" id="pBox"><span id="pLock">🔒</span><input id="pIn" type="password" inputmode="numeric" placeholder="Passcode" autocomplete="off"></div>
   <button class="btn danger" id="delBtn" onmousedown="return false" ontouchstart="event.preventDefault();confirmDelete()" onclick="confirmDelete()">Delete permanently</button>
   <button class="btn ghost" onclick="closeSheet()">Cancel</button>
 </div>
@@ -1721,6 +1724,11 @@ function openPasscode(tx){
   document.getElementById('pTitle').innerText = tx.type ? ((lk.icon?lk.icon+'  ':'')+lk.label) : 'Transaction';
   document.getElementById('pSub').innerText = tx.date + ' • ₱' + fmt(tx.income || tx.expense);
   document.getElementById('pIn').value = '';
+  document.getElementById('pBox').classList.remove('pass-ok');
+  document.getElementById('pLock').innerText = '🔒';
+  document.getElementById('pDesc').innerText = passKnown()
+    ? 'Type the passcode. It deletes as soon as the code is right.'
+    : 'Enter passcode to permanently remove this row.';
   openSheet('shPass');
   focusSoon('pIn');
 }
@@ -1729,6 +1737,38 @@ document.getElementById('pIn').addEventListener('focus', function(){
 });
 document.getElementById('pIn').addEventListener('blur', function(){
   document.getElementById('shPass').classList.remove('lifted');
+});
+
+/* ===== auto-confirm, like a Windows PIN =====
+   Google checks the passcode, so the phone learns it the first time a delete succeeds.
+   Only a scrambled fingerprint (SHA-256) is kept on this phone, never the code itself.
+   After that, typing the right code deletes straight away — no button needed. */
+var PASS_KEY='jadeDelPass';
+function passHash(v){
+  return crypto.subtle.digest('SHA-256', new TextEncoder().encode('my-wallet|delete|'+v)).then(function(b){
+    return Array.prototype.map.call(new Uint8Array(b),function(x){ return ('0'+x.toString(16)).slice(-2); }).join('');
+  });
+}
+function passOk(){ return !!(window.crypto && crypto.subtle && window.TextEncoder); }
+function passKnown(){ try{ return passOk() && !!localStorage.getItem(PASS_KEY); }catch(e){ return false; } }
+function rememberPass(v){
+  if(!v || !passOk()) return;
+  passHash(v).then(function(h){ try{ localStorage.setItem(PASS_KEY,h); }catch(e){} });
+}
+function forgetPassIf(v){
+  if(!v || !passOk()) return;
+  passHash(v).then(function(h){ try{ if(localStorage.getItem(PASS_KEY)===h) localStorage.removeItem(PASS_KEY); }catch(e){} });
+}
+document.getElementById('pIn').addEventListener('input', function(){
+  var el=this, v=el.value, saved=null;
+  try{ saved=localStorage.getItem(PASS_KEY); }catch(e){}
+  if(!v || !saved || !passOk()) return;
+  passHash(v).then(function(h){
+    if(h!==saved || el.value!==v || !document.getElementById('shPass').classList.contains('on')) return;
+    document.getElementById('pBox').classList.add('pass-ok');
+    document.getElementById('pLock').innerText = '🔓';
+    setTimeout(confirmDelete, 220);
+  });
 });
 
 function confirmDelete(){
@@ -1747,8 +1787,12 @@ function confirmDelete(){
   closeSheet(); render();
   showProg();
   google.script.run
-    .withSuccessHandler(function(st){ adoptState(st); render(); hideProg(); })
-    .withFailureHandler(function(err){ hideProg(); toast('Delete failed: ' + err.message); load(false); })
+    .withSuccessHandler(function(st){ rememberPass(val); adoptState(st); render(); hideProg(); toast('Entry deleted'); })
+    .withFailureHandler(function(err){
+      hideProg();
+      if(/passcode/i.test(err && err.message)) forgetPassIf(val);   // the code was changed in Google
+      toast('Delete failed: ' + err.message); load(false);
+    })
     .deleteEntry(row, val, expect);   // passcode is checked by Google, not here
 }
 

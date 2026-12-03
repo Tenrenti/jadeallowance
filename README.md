@@ -34,3 +34,9 @@ Mail, Save to Files. Nothing is emailed by Google, so no Apps Script change is n
 - **Custom icon**: when logging a custom expense, the small box left of the name takes one
   character or one emoji. It is saved in the sheet in front of the name, e.g. `🍔 Lunch`
   (a letter is saved circled, e.g. `Ⓙ Jollibee`, so it isn't mistaken for a word).
+
+## Delete passcode: auto-confirm
+Swipe left on a row, then type the passcode. The first successful delete on a phone teaches it the
+code (only a SHA-256 fingerprint is kept on that phone). After that, the row deletes as soon as the
+right code is typed, like a Windows PIN. If the code is changed in Code.gs, the phone forgets the old
+one after one refused try; the next manual delete teaches it the new one.
